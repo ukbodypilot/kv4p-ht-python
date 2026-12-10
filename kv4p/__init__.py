@@ -11,6 +11,8 @@ from .protocol import (
     FiltersConfig,
     VersionInfo,
 )
+from . import adpcm, protocol_v2
+from .protocol_v2 import DeviceState, HostDesiredState, StateFlags
 from .audio import (
     DCOffsetRemover,
     VolumeRamp,
@@ -19,9 +21,14 @@ from .audio import (
     OpusDecoder,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "KV4PRadio",
+    "adpcm",
+    "protocol_v2",
+    "DeviceState",
+    "HostDesiredState",
+    "StateFlags",
     "DELIMITER",
     "HostCommand",
     "DeviceCommand",

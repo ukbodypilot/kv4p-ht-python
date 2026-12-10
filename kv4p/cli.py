@@ -79,7 +79,7 @@ def main() -> None:
     try:
         version = radio.open()
         if version:
-            print(f"Firmware: v{version.firmware_version}")
+            print(f"Firmware: v{version.firmware_version} ({radio.protocol}.x protocol)")
             print(f"RF module: {version.rf_module_type.name}")
             print(f"Capabilities: {version.capability_flags}")
 
