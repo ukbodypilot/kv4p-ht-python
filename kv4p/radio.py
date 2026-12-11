@@ -106,6 +106,7 @@ class KV4PRadio:
         self._state_lock = threading.Lock()
         self._state_retries = 0
         self._window = 0
+        self._window_stuck = False
         self._window_cv = threading.Condition()
         self._last_phys_ptt = False
         self._last_tx_frame = 0.0
@@ -125,7 +126,7 @@ class KV4PRadio:
         self.stats = {
             "rx_frames": 0, "tx_frames": 0, "tx_dropped": 0,
             "keepalive_frames": 0, "state_reports": 0, "state_sent": 0,
-            "state_retries": 0, "state_adopted": 0, "window_stalls": 0, "debug_msgs": 0,
+            "state_retries": 0, "state_adopted": 0, "window_stalls": 0, "state_forced": 0, "debug_msgs": 0,
         }
 
         # User callbacks
@@ -393,8 +394,13 @@ class KV4PRadio:
                     blocks.append(self._adpcm_enc.encode_block(self._pcm16_tx[:p2.FRAME_SAMPLES]))
                     self._pcm16_tx = self._pcm16_tx[p2.FRAME_SAMPLES:]
             for b in blocks:
-                if self._send_v2_audio(b):
+                # Once a frame has been dropped, don't wait again until the
+                # radio acks something: a stuck window must not slow the caller.
+                if self._send_v2_audio(b, 0.0 if self._window_stuck else V2_AUDIO_WAIT_S):
                     sent += 1
+                    self._window_stuck = False
+                else:
+                    self._window_stuck = True
         else:
             enc = self._opus_encoder()
             with self._pcm_lock:
@@ -451,11 +457,23 @@ class KV4PRadio:
             frame = p2.encode_vendor(p2.HostCommand2.DESIRED_STATE, self._desired.pack())
             self._state_retries = 0
         self.stats["state_sent"] += 1
-        if not self._write_v2(frame, V2_STATE_WAIT_S):
+        if self._write_v2(frame, V2_STATE_WAIT_S):
+            return
+        if not self._desired.flags & p2.StateFlags.PTT_REQUESTED:
+            # Never let flow control keep the radio keyed: send the unkey
+            # anyway. 2026-12-10, real radio: RF into the USB link at full
+            # power stopped the window acks, and the PTT release was dropped.
+            # A small frame past the window is the lesser risk.
+            log.warning("flow-control window full; sending the PTT release anyway")
+            self.stats["state_forced"] += 1
+            with self._window_cv:
+                self._window = max(0, self._window - len(frame))
+            self._write(frame)
+        else:
             log.warning("desired state not sent: flow-control window stayed full")
 
-    def _send_v2_audio(self, block: bytes) -> bool:
-        ok = self._write_v2(p2.encode_vendor(p2.HostCommand2.TX_AUDIO, block), V2_AUDIO_WAIT_S)
+    def _send_v2_audio(self, block: bytes, max_wait: float = V2_AUDIO_WAIT_S) -> bool:
+        ok = self._write_v2(p2.encode_vendor(p2.HostCommand2.TX_AUDIO, block), max_wait)
         if ok:
             self.stats["tx_frames"] += 1
             self._last_tx_frame = time.monotonic()
@@ -567,6 +585,7 @@ class KV4PRadio:
         elif cmd == p2.DeviceCommand2.WINDOW_UPDATE and len(f.payload) >= 4:
             with self._window_cv:
                 self._window += p2.unpack_window_update(f.payload)
+                self._window_stuck = False
                 self._window_cv.notify_all()
         elif cmd == p2.DeviceCommand2.DEVICE_STATE and len(f.payload) >= p2.DeviceState.SIZE:
             self._on_device_state(p2.DeviceState.unpack(f.payload))

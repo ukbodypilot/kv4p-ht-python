@@ -3,6 +3,8 @@
     python3 tests/test_radio_sim.py
 """
 import os
+
+OLD_REV = "0607607"   # last 1.x-only driver (before 2.x support, 99d1d1e)
 import subprocess
 import sys
 import tempfile
@@ -129,6 +131,23 @@ check("next PTT press keys again (sequence caught up)", wait(lambda: dev.mode ==
 r.ptt_off()
 radio_mod.V2_KEEPALIVE_S = 0.1
 
+# Window acks stop while keyed (seen on hardware: RF into USB at full power).
+r.ptt_on()
+check("keyed before the acks stop", wait(lambda: dev.mode == p2.DeviceMode.TX))
+dev.ack = False
+silence = np.zeros(4800, np.int16).tobytes()
+t_send = time.monotonic()
+for _ in range(10):                      # 1 s of audio: more than the window holds
+    r.send_pcm(silence)
+check("send_pcm does not block per dropped frame", time.monotonic() - t_send < 0.6,
+      f"{time.monotonic() - t_send:.2f}s, dropped {r.stats['tx_dropped']}")
+with r._window_cv:
+    r._window = 0                        # exhausted, as on the hardware
+r.ptt_off()
+check("PTT release still reaches the radio with the window full",
+      wait(lambda: dev.mode != p2.DeviceMode.TX) and r.stats["state_forced"] == 1, str(r.stats["state_forced"]))
+dev.ack = True
+
 r.close()
 check("close stops RX audio and reports", wait(lambda: not dev.session_flags & F.RX_AUDIO_OPEN))
 dev.close()
@@ -156,7 +175,7 @@ def run_v1(mod_radio):
 old_dir = tempfile.mkdtemp()
 os.makedirs(os.path.join(old_dir, "kv4p_old"))
 for name in ("__init__", "radio", "protocol", "audio", "tx_audio"):
-    src = subprocess.run(["git", "-C", ROOT, "show", f"HEAD:kv4p/{name}.py"], capture_output=True,
+    src = subprocess.run(["git", "-C", ROOT, "show", f"{OLD_REV}:kv4p/{name}.py"], capture_output=True,
                          text=True).stdout
     open(os.path.join(old_dir, "kv4p_old", f"{name}.py"), "w").write(src)
 sys.path.insert(0, old_dir)

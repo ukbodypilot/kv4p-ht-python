@@ -57,6 +57,7 @@ class FakeV2(_Pty):
         self.watchdog_fired = 0
         self.tone_hz = tone_hz
         self.clock = clock              # >1: the radio's audio clock runs fast
+        self.ack = True                 # False: stop window acks (RF into USB, 2026-12-10)
         self._enc = adpcm.Encoder()
         self._n = 0
         self._kiss = p2.KissParser()
@@ -128,7 +129,8 @@ class FakeV2(_Pty):
                 # window ack per complete frame = its encoded length
                 for f, enc_len in self._frames(data):
                     self._handle(f)
-                    self._send(p2.DeviceCommand2.WINDOW_UPDATE, struct.pack("<I", enc_len))
+                    if self.ack:
+                        self._send(p2.DeviceCommand2.WINDOW_UPDATE, struct.pack("<I", enc_len))
             now = time.monotonic()
             with self.lock:
                 if (self.watchdog and self.mode == p2.DeviceMode.TX
