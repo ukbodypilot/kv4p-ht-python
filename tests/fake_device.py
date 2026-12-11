@@ -43,7 +43,8 @@ class _Pty:
 
 
 class FakeV2(_Pty):
-    def __init__(self, applied_sequence=41, tone_hz=1000.0, watchdog=True, clock=1.0):
+    def __init__(self, applied_sequence=41, tone_hz=1000.0, watchdog=True, clock=1.0,
+                 hello_delay=0.3):
         super().__init__()
         self.lock = threading.Lock()
         self.desired = p2.HostDesiredState(sequence=applied_sequence, memory_id=-1,
@@ -57,6 +58,7 @@ class FakeV2(_Pty):
         self.watchdog_fired = 0
         self.tone_hz = tone_hz
         self.clock = clock              # >1: the radio's audio clock runs fast
+        self.hello_delay = hello_delay  # boot time before the HELLO
         self.ack = True                 # False: stop window acks (RF into USB, 2026-12-10)
         self._enc = adpcm.Encoder()
         self._n = 0
@@ -110,7 +112,7 @@ class FakeV2(_Pty):
                     self.last_tx_frame = time.monotonic()
 
     def _run(self):
-        time.sleep(0.3)
+        time.sleep(self.hello_delay)
         self.write(b"\r\n===== kv4p serial output =====\r\n")
         ds = self.device_state()
         hello = struct.pack("<HcIBffB", 18, b"f", 4096, 0, 134.0, 174.0, 0x13) + ds
